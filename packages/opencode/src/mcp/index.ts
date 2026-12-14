@@ -37,6 +37,7 @@ import { probe } from "@/kilocode/mcp/sse-probe" // kilocode_change - normalize 
 import { oauthGuard } from "@/kilocode/mcp/oauth-fetch" // kilocode_change - bind automatic invalidation to the rejected credential
 import { refreshExpired } from "@/kilocode/mcp/refresh" // kilocode_change - refresh an expired token the SDK would otherwise report as needs_auth
 import * as KiloMcpCleanup from "@/kilocode/mcp/cleanup" // kilocode_change
+import * as KiloMcpCommand from "@/kilocode/mcp/command" // kilocode_change
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { TuiEvent } from "@/server/tui-event"
 import { Cause, Effect, Exit, Layer, Context, Schema, Stream } from "effect"
@@ -450,8 +451,9 @@ const layer = Layer.effect(
       key: string,
       mcp: ConfigMCPV1.Info & { type: "local" },
     ) {
-      const [cmd, ...args] = mcp.command
-      const finalArgs = ensureDockerRm(cmd, args) // kilocode_change
+      const [name, ...args] = mcp.command // kilocode_change
+      const finalArgs = ensureDockerRm(name, args) // kilocode_change
+      const cmd = KiloMcpCommand.resolve(name) // kilocode_change
       const baseDir = yield* InstanceState.directory
       const cwd = mcp.cwd ? path.resolve(baseDir, mcp.cwd) : baseDir
       const bridge = yield* EffectBridge.make() // kilocode_change - drain child stderr without writing over the TUI
@@ -462,7 +464,7 @@ const layer = Layer.effect(
         cwd,
         // kilocode_change start - local MCPs must not inherit backend credentials
         env: modelEnv({
-          ...(cmd === "opencode" ? { BUN_BE_BUN: "1" } : {}),
+          ...(name === "opencode" ? { BUN_BE_BUN: "1" } : {}),
           ...mcp.environment,
         }),
         // kilocode_change end
@@ -481,7 +483,11 @@ const layer = Layer.effect(
         })),
         Effect.catch((error): Effect.Effect<{ client: MCPClient | undefined; status: Status }> => {
           const msg = error instanceof Error ? error.message : String(error)
-          return Effect.succeed({ client: undefined, status: { status: "failed", error: msg } })
+          // kilocode_change
+          return Effect.succeed({
+            client: undefined,
+            status: { status: "failed", error: `command "${name}" failed to start: ${msg}` },
+          })
         }),
       )
     })
